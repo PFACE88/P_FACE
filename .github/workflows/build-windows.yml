@@ -1,0 +1,45 @@
+name: Build Windows app
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Build exe and installer
+        shell: cmd
+        run: call packaging\build.bat
+
+      # The app is started once on the build machine to catch startup crashes.
+      - name: Check that the exe starts
+        shell: pwsh
+        run: |
+          $env:MUSCLEFORGE_HOME = "$env:RUNNER_TEMP\mf"
+          $p = Start-Process dist\MuscleForge.exe -PassThru
+          Start-Sleep -Seconds 40
+          $log = "$env:MUSCLEFORGE_HOME\crash.log"
+          if (Test-Path $log) { Get-Content $log; exit 1 }
+          if ($p.HasExited) { Write-Host "App exited early, code $($p.ExitCode)"; exit 1 }
+          taskkill /PID $p.Id /T /F
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: MuscleForge-windows
+          path: |
+            dist/MuscleForge.exe
+            dist/MuscleForge_Setup.exe
+          if-no-files-found: error
