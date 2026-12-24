@@ -1,0 +1,2 @@
+human.npz is derived from the MakeHuman base mesh, rig and weights distributed with MPFB2
+(https://github.com/makehumancommunity/mpfb2), released under CC0 1.0 Universal.

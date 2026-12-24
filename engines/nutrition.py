@@ -7,8 +7,10 @@ Design rules (from the product brief):
 These are general estimates, not medical or dietetic advice.
 """
 import json
+import random
+from collections import Counter
 
-from data.foods import FOODS, BY_ID as BASE_FOODS, SLOTS, SLOT_SHARE, TEMPLATES
+from data.foods import FOODS, BY_ID as BASE_FOODS, SLOTS, SLOT_SHARE, TEMPLATES, WEEKLY_CAP
 
 NUTRIENTS = ["kcal", "protein", "carbs", "fat", "fiber", "calcium", "iron"]
 ACTIVITY = {"light": 1.45, "moderate": 1.6, "active": 1.75}
@@ -92,27 +94,42 @@ def _scale_template(items, factor):
     return [(fid, max(5, round(g * factor / 5) * 5)) for fid, g in items]
 
 
-def generate_week(book: FoodBook, target_kcal, start_variant=0):
-    """Return {day_index: {slot: [(food_id, grams)]}} using only available foods."""
+def generate_week(book: FoodBook, target_kcal, seed=None):
+    """Return {day_index: {slot: [(food_id, grams)]}} using only available foods.
+
+    Variety rules: weekly limits per food (WEEKLY_CAP), no repeated lunch or dinner, and as little
+    repetition as possible within a day or between neighbouring days. A new seed gives a new week.
+    """
+    rng = random.Random(seed)
     avail = {f["id"] for f in book.available()}
-    plan = {}
+    used_food, used_meal = Counter(), Counter()
+    plan, yesterday = {}, set()
     for d in range(7):
-        day = {}
+        day, today = {}, set()
         for slot in SLOTS:
-            variants = TEMPLATES[slot]
-            chosen = None
-            for k in range(len(variants)):                     # first variant whose foods are all still allowed
-                cand = variants[(d + start_variant + k) % len(variants)]
-                if all(fid in avail for fid, _ in cand):
-                    chosen = cand
-                    break
-            if chosen is None:                                  # fall back: any allowed foods of the same nature
+            options = [(i, m) for i, m in enumerate(TEMPLATES[slot]) if all(fid in avail for fid, _ in m)]
+
+            def score(option):
+                i, meal = option
+                ids = [fid for fid, _ in meal]
+                over = sum(max(0, used_food[f] + 1 - WEEKLY_CAP.get(f, 4)) for f in ids)
+                repeat = used_meal[slot, i]
+                near = sum((f in today) * 3 + (f in yesterday) for f in ids)
+                return over * 100 + repeat * 50 + near + rng.random() * 4
+
+            if options:
+                i, chosen = min(options, key=score)
+                used_meal[slot, i] += 1
+            else:                                               # everything excluded: build from what is left
                 chosen = _fallback(slot, book)
+            used_food.update(fid for fid, _ in chosen)
+            today.update(fid for fid, _ in chosen)
             day[slot] = list(chosen)
         raw = sum(book.totals(day[s])["kcal"] for s in SLOTS)
         factor = target_kcal / raw if raw else 1.0
         factor = min(max(factor, 0.6), 1.8)
         plan[d] = {s: _scale_template(day[s], factor) for s in SLOTS}
+        yesterday = today
     return plan
 
 

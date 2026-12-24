@@ -11,6 +11,7 @@ import numpy as np
 
 from engines.rig import bones, solve, _roll, L, BODY_R
 from engines.animations import ANIMS
+from . import human
 
 COL = dict(
     bg_top=(13, 17, 38), bg_bot=(22, 27, 52),
@@ -122,8 +123,79 @@ def _normal(pose_roll, ja, jb, region, J, torso):
     return np.zeros(3)
 
 
+def _guides(anim, J, proj, labels):
+    prims = []
+    for kind, ja, jb, key in anim.guides:
+        if kind == "line":
+            a, b = proj(J[ja]), proj(J[jb])
+            prims.append(dict(t="line", pts=[a[:2], b[:2]], color=COL["guide_ok"], width=2.0, alpha=0.9,
+                              dash=True, depth=0.0))
+            prims.append(dict(t="text", pos=((a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - 16), text=labels.get(key, key),
+                              color=COL["guide_ok"], depth=0.0))
+        elif kind == "vline":
+            P = J[ja]
+            top = np.array([P[0], P[1] + 0.9, P[2]])
+            a, b = proj(P), proj(top)
+            prims.append(dict(t="line", pts=[a[:2], b[:2]], color=COL["guide_ok"], width=2.0, alpha=0.9,
+                              dash=True, depth=0.0))
+            prims.append(dict(t="text", pos=(b[0] + 6, b[1]), text=labels.get(key, key),
+                              color=COL["guide_ok"], depth=0.0))
+    return prims
+
+
+def _human_layer(anim, pose, J, cam, basis, w, h, sex, show_muscles, pulse):
+    """One image primitive holding the skinned human plus equipment, depth tested against each other."""
+    fig = human.body(sex)
+    items = anim.equip(J) if anim.equip else []
+    grip = any(it[0] == "rod" and np.linalg.norm((it[1] + it[2]) / 2 - J["handL"]) < 0.12 for it in items) or any(
+        it[0] == "rod" and it[4] == "steel" and np.linalg.norm(np.cross(it[2] - it[1], J["handL"] - it[1]))
+        / max(np.linalg.norm(it[2] - it[1]), 1e-9) < 0.1 and it[3] < 0.025 for it in items)
+    V = fig.pose(J, pose, grip)
+    base = fig.colors
+    if show_muscles:
+        base = base.copy()
+        strength = (0.62 + 0.38 * max(0.0, min(1.0, pose.effort))) * (0.9 + 0.1 * math.sin(pulse * 6.0))
+        for rank, m in enumerate(anim.muscles):
+            if m in fig.masks:
+                k = (fig.masks[m] * strength * (1.0 if rank < 2 else 0.75))[:, None]
+                base = base * (1 - k) + np.array(COL["primary"] if rank < 2 else COL["secondary"], float) * k
+    pos, fwd, right, up = basis
+    verts, tris = [V], [fig.tris]
+    colors = [human.shade(V, fig.tris, base, fwd)]
+    alphas = [np.full(len(fig.tris), 255, np.uint8)]
+    n = len(V)
+
+    def add(v, t, color, alpha=255):
+        nonlocal n
+        flat = human.shade(v, t, np.tile(np.array(color, float), (len(v), 1)), fwd)
+        verts.append(v)
+        tris.append(t + n)
+        colors.append(flat)
+        alphas.append(np.full(len(t), alpha, np.uint8))
+        n += len(v)
+
+    if sex == "female" and not pose.roll:
+        for v, t in human.ponytail(J):
+            add(v, t, human.HAIR)
+    for it in items:
+        if it[0] == "rod":
+            _, A, B, r, kind = it
+            add(*human.tube(A, B, r, 6 if kind == "cable" else 14), EQUIP[kind][0])
+        else:
+            add(*human.box(*it[1:]), COL["prop"])
+    for pr in anim.props:
+        if pr[0] == "box":
+            add(*human.box(pr[1], pr[2], pr[3], pr[4], -0.35, 0.35), COL["prop"])
+    P = np.concatenate(verts) - pos
+    z = np.maximum(P @ fwd, 0.05)
+    focal = cam.fov_px * h
+    xy = np.stack([w / 2 + focal * (P @ right) / z, h / 2 - focal * (P @ up) / z], 1)
+    img = human.rasterize(xy, z, np.concatenate(colors), np.concatenate(tris), np.concatenate(alphas), int(w), int(h))
+    return dict(t="image", rgba=img, depth=0.5)
+
+
 def build_scene(anim_id, p, cam, w, h, labels=None, show_muscles=True, show_guides=True, show_floor=True,
-                pulse=0.0, mistake=0.0):
+                pulse=0.0, mistake=0.0, figure="male"):
     """Return a list of draw primitives sorted far-to-near."""
     labels = labels or {}
     anim = ANIMS[anim_id]
@@ -152,8 +224,10 @@ def build_scene(anim_id, p, cam, w, h, labels=None, show_muscles=True, show_guid
             pts.append(proj((c[0] + 0.55 * math.cos(th) * 1.5, 0.0, 0.32 * math.sin(th)))[:2])
         prims.append(dict(t="poly", pts=pts, color=(0, 0, 0), alpha=0.28, depth=1e6 - 1))
 
+    human_figure = figure in ("male", "female")
+
     # --- props
-    for pr in anim.props:
+    for pr in ([p_ for p_ in anim.props if p_[0] == "wall"] if human_figure else anim.props):
         if pr[0] == "wall":
             x = pr[1]
             quad = [proj((x, 0, -1.0)), proj((x, 0, 1.0)), proj((x, 2.3, 1.0)), proj((x, 2.3, -1.0))]
@@ -171,6 +245,12 @@ def build_scene(anim_id, p, cam, w, h, labels=None, show_muscles=True, show_guid
                 q = [proj(v) for v in fc]
                 prims.append(dict(t="poly", pts=[v[:2] for v in q], color=COL["prop"], alpha=0.35,
                                   depth=sum(v[2] for v in q) / 4 + 0.2, outline=COL["joint"]))
+
+    if human_figure:
+        prims.append(_human_layer(anim, pose, J, cam, basis, w, h, figure, show_muscles, pulse))
+        anim_guides = _guides(anim, J, proj, labels) if show_guides else []
+        prims.sort(key=lambda q: -q["depth"])
+        return prims + anim_guides, J, pose
 
     # --- gym equipment
     for it in (anim.equip(J) if anim.equip else []):
@@ -233,22 +313,7 @@ def build_scene(anim_id, p, cam, w, h, labels=None, show_muscles=True, show_guid
                                   alpha=min(0.95, 0.35 + 0.6 * strength), depth=(a[2] + b[2]) / 2 - 0.12, glow=True,
                                   muscle=m))
 
-    # --- posture guides
     if show_guides:
-        for kind, ja, jb, key in anim.guides:
-            if kind == "line":
-                a, b = proj(J[ja]), proj(J[jb])
-                prims.append(dict(t="line", pts=[a[:2], b[:2]], color=COL["guide_ok"], width=2.0, alpha=0.9,
-                                  dash=True, depth=0.0))
-                prims.append(dict(t="text", pos=((a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - 16), text=labels.get(key, key),
-                                  color=COL["guide_ok"], depth=0.0))
-            elif kind == "vline":
-                P = J[ja]
-                top = np.array([P[0], P[1] + 0.9, P[2]])
-                a, b = proj(P), proj(top)
-                prims.append(dict(t="line", pts=[a[:2], b[:2]], color=COL["guide_ok"], width=2.0, alpha=0.9,
-                                  dash=True, depth=0.0))
-                prims.append(dict(t="text", pos=(b[0] + 6, b[1]), text=labels.get(key, key),
-                                  color=COL["guide_ok"], depth=0.0))
+        prims += _guides(anim, J, proj, labels)
     prims.sort(key=lambda q: -q["depth"])
     return prims, J, pose

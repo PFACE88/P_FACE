@@ -192,6 +192,7 @@ class SimulatorPage(Page):
         gym = "group" in e
         self.current = ex_id
         labels = {k: self.t(k) for k in ("g_straight_line", "g_knee_toe", "g_neck_neutral")}
+        self.viewer.figure = self.ctx.db.get_setting("sex", "male")
         self.viewer.set_exercise(ex_id, labels)
         self.scrub.setValue(0)
         lang = self.ctx.i18n.lang

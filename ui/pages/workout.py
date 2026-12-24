@@ -88,6 +88,7 @@ class WorkoutPlayer(QDialog):
         e = BY_ID[s["ex"]]
         self.resting = False
         self.timer.stop()
+        self.viewer.figure = self.ctx.db.get_setting("sex", "male")
         self.viewer.set_exercise(s["ex"], {k: self.t(k) for k in ("g_straight_line", "g_knee_toe", "g_neck_neutral")})
         self.lbl_progress.setText(f"{self.t('exercise')} {self.ctx.n(self.idx + 1)} / {self.ctx.n(len(self.session))}   ·   {self.t('sec_' + s['section'])}")
         self.bar.setValue(self.idx)

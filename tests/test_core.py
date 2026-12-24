@@ -146,6 +146,29 @@ class TestNutrition(unittest.TestCase):
         for banned in ("fish", "tuna", "eggplant", "green pea", "corn", "boiled egg", "scrambled", "soup", "dates", "raisin"):
             self.assertNotIn(banned, names)
 
+    def test_week_is_varied_and_avoids_disliked_foods(self):
+        from collections import Counter
+        from data.foods import FOODS, TEMPLATES, WEEKLY_CAP, BY_ID
+        for meals in TEMPLATES.values():
+            for meal in meals:
+                for fid, _ in meal:
+                    self.assertIn(fid, BY_ID)
+        for f in FOODS:
+            for bad in ("fish", "tuna", "eggplant", "green pea", "corn", "boiled egg", "scrambled", "soup", "date",
+                        "raisin"):
+                self.assertNotIn(bad, f["name_en"].lower().replace("potato (boiled)", ""))
+        d = Database(os.path.join(__import__("tempfile").mkdtemp(), "v.db"))
+        book = nutrition.FoodBook(d)
+        for seed in range(30):
+            plan = nutrition.generate_week(book, 2600, seed=seed)
+            count = Counter(f for day in plan.values() for meal in day.values() for f, _ in meal)
+            for food, n in count.items():
+                self.assertLessEqual(n, WEEKLY_CAP.get(food, 4), (seed, food))
+            for slot in ("lunch", "dinner"):
+                self.assertEqual(len({tuple(f for f, _ in plan[i][slot]) for i in range(7)}), 7, (seed, slot))
+        self.assertNotEqual(nutrition.generate_week(book, 2600, seed=1), nutrition.generate_week(book, 2600, seed=2))
+        d.close()
+
     def test_exclusion_and_substitutes(self):
         d = fresh_db()
         book = nutrition.FoodBook(d)
@@ -190,6 +213,21 @@ class TestGym(unittest.TestCase):
 
 
 class TestAnimations(unittest.TestCase):
+    def test_realistic_figure_renders_for_every_exercise(self):
+        import numpy as np
+        from engines.rig import solve
+        from viewer3d import human
+        from viewer3d.scene import build_scene, default_camera
+        for sex in ("male", "female"):
+            fig = human.body(sex)
+            for k, a in ANIMS.items():
+                pose = a.fn(0.3)
+                self.assertTrue(np.isfinite(fig.pose(solve(pose), pose)).all(), (sex, k))
+        for k in ANIMS:
+            prims = build_scene(k, 0.3, default_camera(k), 200, 150)[0]
+            layer = [q for q in prims if q["t"] == "image"][0]["rgba"]
+            self.assertGreater(int((layer[..., 3] > 0).sum()), 150, k)
+
     def test_every_gym_exercise_has_a_demo_with_equipment(self):
         from data.gym import GYM_EXERCISES
         from engines.rig import solve

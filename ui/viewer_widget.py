@@ -7,7 +7,7 @@ what is drawn here.
 import math
 
 from PySide6.QtCore import Qt, QTimer, QElapsedTimer, QPointF, QRectF, Signal
-from PySide6.QtGui import (QColor, QPainter, QPainterPath, QPolygonF, QLinearGradient, QRadialGradient, QPen, QBrush,
+from PySide6.QtGui import (QImage, QColor, QPainter, QPainterPath, QPolygonF, QLinearGradient, QRadialGradient, QPen, QBrush,
                            QFont)
 from PySide6.QtWidgets import QWidget
 
@@ -42,6 +42,7 @@ class ViewerWidget(QWidget):
         self.show_guides = True
         self.show_floor = True
         self.labels = {}
+        self.figure = "male"            # "male" | "female"
         self.cam = Camera()
         self._home_cam = Camera()
         self._drag = None
@@ -177,19 +178,28 @@ class ViewerWidget(QWidget):
             p.setPen(QColor(C["faint"]))
             p.drawText(self.rect(), Qt.AlignCenter, "—")
             return
-        prims, _, _ = build_scene(self.anim_id, self.phase, self.cam, w, h, labels=self.labels,
+        # the mesh is rasterised on the CPU: full resolution when paused, a little lower while moving
+        k = min(1.0, (640 if self.playing or self._drag is not None else 960) / max(1, h))
+        rw, rh = max(1, int(w * k)), max(1, int(h * k))
+        prims, _, _ = build_scene(self.anim_id, self.phase, self.cam, rw, rh, labels=self.labels, figure=self.figure,
                                   show_muscles=self.show_muscles, show_guides=self.show_guides,
                                   show_floor=self.show_floor, pulse=self._pulse)
         f = QFont(FONT_FAMILY)
         f.setPixelSize(12)
         p.setFont(f)
+        p.scale(w / rw, h / rh)
         for q in prims:
             self._draw(p, q)
 
     def _draw(self, p, q):
         t = q["t"]
         al = q.get("alpha", 1.0)
-        if t == "line":
+        if t == "image":
+            h, w = q["rgba"].shape[:2]
+            buf = q["rgba"].tobytes()
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.drawImage(0, 0, QImage(buf, w, h, 4 * w, QImage.Format_RGBA8888))
+        elif t == "line":
             pen = QPen(_qc(q["color"], al), q["width"])
             pen.setCapStyle(Qt.RoundCap)
             if q.get("dash"):

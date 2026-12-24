@@ -180,8 +180,7 @@ class NutritionPage(Page):
 
     def _regenerate(self):
         if confirm(self, self.t("nut_regen_confirm"), self.t("ok"), self.t("cancel")):
-            nutrition.save_plan(self.ctx.db, nutrition.generate_week(self.ctx.book, self.ctx.targets()["kcal"],
-                                                                      start_variant=date.today().toordinal() % 7))
+            nutrition.save_plan(self.ctx.db, nutrition.generate_week(self.ctx.book, self.ctx.targets()["kcal"]))
             self._fill_plan()
 
     def _log_plan_day(self):

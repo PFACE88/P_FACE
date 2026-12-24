@@ -32,7 +32,7 @@ compiles `MuscleForge_Setup.exe` (desktop shortcut, custom icon, choose install 
 ## Architecture
 ```
 core/      paths, SQLite (autosave, backup/restore), i18n (EN/FA, Persian digits, Jalali dates)
-data/      exercises (25 home), gym (34), foods (26 accepted + avoid list), strings
+data/      exercises (25 home), gym (34), foods (accepted list + variety additions, avoid list), strings
 engines/   workout (levels, progression, deload), nutrition, recovery, rig + animations (procedural 3D)
 viewer3d/  renderer-independent scene/camera; PIL renderer for tests/previews
 ui/        theme (QSS), kit widgets, native charts, viewer widget, pages/, splash, welcome, main window
@@ -43,10 +43,11 @@ Data lives in `%APPDATA%\MuscleForge` (override with env `MUSCLEFORGE_HOME`).
 
 ## Design decisions / deviations from the brief
 - PySide6 instead of CustomTkinter (correct Persian shaping/RTL).
-- 3D simulator is a custom QPainter software renderer driven by a procedural skeleton – no Three.js/Panda3D, no WebEngine.
+- 3D simulator skins the CC0 MakeHuman body (assets/models, built by tools/build_human.py) onto a procedural skeleton and rasterises it with numpy – no Three.js/Panda3D, no WebEngine.
 - Charts are native QPainter widgets, not Matplotlib/Plotly (smaller exe, faster).
 
 ## Limitations
+- The body mesh is real human geometry (MakeHuman, CC0), but the movement is hand-authored; joints can deform unnaturally in extreme positions.
 - Animations are **stylised procedural motion, not motion capture and not biomechanically validated**. Minor foot clipping (~1 cm) remains; pike push-up and hollow hold are subtle.
 - Gym demos use simplified equipment shapes; learn loaded lifts from a qualified coach, not from the animation.
 - Food nutrition values are approximate. Not medical or dietetic advice; the nutrition engine never creates a calorie deficit.

@@ -26,7 +26,10 @@ def render_frame(anim_id, p, cam=None, size=(640, 420), labels=None, ss=2, **kw)
     for q in prims:
         al = int(255 * q.get("alpha", 1.0))
         t = q["t"]
-        if t == "line":
+        if t == "image":
+            layer = Image.fromarray(q["rgba"], "RGBA")
+            img.paste(layer, (0, 0), layer)
+        elif t == "line":
             pts = q["pts"]
             if q.get("dash"):
                 (x0, y0), (x1, y1) = pts
